@@ -34,6 +34,19 @@ const nav: NavItem[] = [
 ];
 
 /**
+ * The one origin the site is allowed to call itself.
+ *
+ * Hard-coded, and deliberately not read from an env var in production: every
+ * canonical tag, sitemap entry, og:url and JSON-LD `@id` is built from this.
+ * The apex (paperskeep.com) 308-redirects to www, so pointing these at the
+ * apex told Google that the pages it had just crawled on www were not the
+ * real ones — which is why they came back as "Alternate page with proper
+ * canonical tag" and "Page with redirect" instead of being indexed. If the
+ * primary domain ever moves, change it here and nowhere else.
+ */
+const CANONICAL_ORIGIN = "https://www.paperskeep.com";
+
+/**
  * Central site configuration — used for SEO metadata, RSS, sitemap,
  * the header/footer, and the author sidebar.
  */
@@ -44,12 +57,15 @@ export const siteConfig = {
   title: "Paperskeep — Thoughtful writing on tech, business & living well",
   description:
     "Paperskeep is an independent publication covering technology, business and culture alongside style, beauty, health and living well — plus free browser-based tools.",
-  // Prefer the deployment URL when available; falls back to localhost in dev.
+  // Production always self-identifies as the canonical origin. Only non-prod
+  // builds may point elsewhere, so a stray NEXT_PUBLIC_SITE_URL or a preview
+  // deployment's VERCEL_URL can no longer leak into a live canonical tag.
+  // NODE_ENV is inlined at build time on both server and client, so the value
+  // is identical in every bundle that reads it.
   url:
-    process.env.NEXT_PUBLIC_SITE_URL ??
-    (process.env.VERCEL_URL
-      ? `https://${process.env.VERCEL_URL}`
-      : "http://localhost:3000"),
+    process.env.NODE_ENV === "production"
+      ? CANONICAL_ORIGIN
+      : process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000",
   locale: "en_US",
   twitterHandle: "@paperskeep",
   nav,

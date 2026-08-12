@@ -1,5 +1,7 @@
 import readingTime from "reading-time";
 import { createPublicClient } from "@/utils/supabase/public";
+import { slugifyTerm } from "@/lib/slug";
+import { siteConfig } from "@/lib/site";
 
 /**
  * Posts are stored in Supabase (table `public.posts`) and managed from the
@@ -198,25 +200,67 @@ export async function getRelatedPosts(
   return [...sameCategory, ...others].slice(0, limit);
 }
 
+/**
+ * Tally tag usage keyed by URL slug rather than by raw string.
+ *
+ * A tag is only ever addressable as its slug, so "AI Coding Agents" and "AI
+ * coding agents" are one page — counting them separately listed the same URL
+ * twice in the sitemap and split the tag's posts across two labels. Each slug
+ * keeps the spelling used most often as its display label, ties broken
+ * alphabetically so the choice is stable between builds.
+ */
+async function tagCountsBySlug(): Promise<{ label: string; count: number }[]> {
+  const posts = await getAllPosts();
+  const bySlug = new Map<
+    string,
+    { count: number; labels: Map<string, number> }
+  >();
+
+  posts.forEach((post) =>
+    post.tags.forEach((tag) => {
+      const slug = slugifyTerm(tag);
+      if (!slug) return; // a tag of only punctuation has no page to link to
+      const entry = bySlug.get(slug) ?? { count: 0, labels: new Map() };
+      entry.count += 1;
+      entry.labels.set(tag, (entry.labels.get(tag) ?? 0) + 1);
+      bySlug.set(slug, entry);
+    })
+  );
+
+  return Array.from(bySlug.values()).map(({ count, labels }) => ({
+    count,
+    label: Array.from(labels.entries()).sort(
+      (a, b) => b[1] - a[1] || a[0].localeCompare(b[0])
+    )[0][0],
+  }));
+}
+
 /** Unique tag list across all published posts, sorted alphabetically. */
 export async function getAllTags(): Promise<string[]> {
-  const posts = await getAllPosts();
-  const set = new Set<string>();
-  posts.forEach((p) => p.tags.forEach((t) => set.add(t)));
-  return Array.from(set).sort();
+  const tags = await tagCountsBySlug();
+  return tags.map((t) => t.label).sort((a, b) => a.localeCompare(b));
 }
 
 /** The most-used tags first (for the sidebar cloud), capped to `limit`. */
 export async function getPopularTags(limit = 18): Promise<string[]> {
-  const posts = await getAllPosts();
-  const counts = new Map<string, number>();
-  posts.forEach((p) =>
-    p.tags.forEach((t) => counts.set(t, (counts.get(t) ?? 0) + 1))
-  );
-  return Array.from(counts.entries())
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  const tags = await tagCountsBySlug();
+  return tags
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
     .slice(0, limit)
-    .map(([tag]) => tag);
+    .map((t) => t.label);
+}
+
+/**
+ * The categories that actually have something published in them, in the order
+ * `siteConfig.categories` declares. An empty category's page is noindexed and
+ * kept out of the sitemap, so linking to it only hands crawlers a dead end and
+ * readers an empty grid — the browse row uses this to skip them. A category
+ * reappears on its own the moment a post lands in it.
+ */
+export async function getUsedCategories(): Promise<string[]> {
+  const posts = await getAllPosts();
+  const used = new Set(posts.map((p) => p.category));
+  return siteConfig.categories.filter((c) => used.has(c));
 }
 
 /** Published posts in a category (exact match), newest first. */
@@ -227,8 +271,14 @@ export async function getPostsByCategory(
   return posts.filter((p) => p.category === category);
 }
 
-/** Published posts carrying a tag (exact match), newest first. */
+/**
+ * Published posts carrying a tag, newest first. Matched on slug, not on the
+ * exact string: /tag/software-engineering has to gather every post whose tag
+ * spells to that slug, or the posts using the other casing are stranded on a
+ * page nothing links to.
+ */
 export async function getPostsByTag(tag: string): Promise<PostMeta[]> {
   const posts = await getAllPosts();
-  return posts.filter((p) => p.tags.includes(tag));
+  const slug = slugifyTerm(tag);
+  return posts.filter((p) => p.tags.some((t) => slugifyTerm(t) === slug));
 }

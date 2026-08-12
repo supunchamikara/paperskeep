@@ -1,12 +1,18 @@
 import Link from "next/link";
-import { siteConfig } from "@/lib/site";
+import { getUsedCategories } from "@/lib/posts";
 import { slugifyTerm } from "@/lib/slug";
 
 /**
  * Row of category pills linking to each category page, with the current one
  * highlighted. `active` is the category name (undefined = "All" active).
+ *
+ * Only categories with published posts get a pill: the rest are noindexed thin
+ * pages, and linking them from every category and tag page pointed crawlers at
+ * a few dozen dead ends.
  */
-export default function CategoryNav({ active }: { active?: string }) {
+export default async function CategoryNav({ active }: { active?: string }) {
+  const categories = await getUsedCategories();
+
   const base =
     "rounded-pill border px-4 py-2 font-heading text-[13px] font-semibold transition-theme";
   const activeCls = "border-accent bg-accent text-white";
@@ -24,7 +30,7 @@ export default function CategoryNav({ active }: { active?: string }) {
       >
         All
       </Link>
-      {siteConfig.categories.map((category) => {
+      {categories.map((category) => {
         const isActive = category === active;
         return (
           <Link
