@@ -26,3 +26,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# free conva studio: built by scripts/build-free-conva-studio.mjs on predev/prebuild
+/public/tools/free-conva-studio/js/*.bundle.js
+/public/tools/free-conva-studio/js/wasm/
+/public/tools/free-conva-studio/js/ort/

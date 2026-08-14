@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<!--
+  'wasm-unsafe-eval' is required: without it every @jsquash codec and the ONNX
+  runtime fails to instantiate.
+
+  script-src stays at 'self' — the ONNX runtime is served from this origin
+  precisely so no CDN needs script trust. The only remote hosts anywhere are
+  the two in connect-src, and they are fetch-only: the optional 168/170 MB
+  background-removal weights. No image ever leaves the browser.
+-->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self';
+               img-src 'self' blob: data:;
+               style-src 'self' 'unsafe-inline';
+               script-src 'self' 'wasm-unsafe-eval';
+               font-src 'self';
+               worker-src 'self' blob:;
+               connect-src 'self' blob: data: https://huggingface.co https://us.aws.cdn.hf.co;
+               form-action 'none';
+               base-uri 'self';">
+<title>Free Conva Studio</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<header class="titlebar">
+  <nav class="tabs">
+    <button class="tab active" data-view="editor">Editor</button>
+    <button class="tab" data-view="convert">Batch Convert</button>
+  </nav>
+  <div class="titlebar-actions">
+    <!-- ⌘ in a title or a <kbd> is rewritten to Ctrl by app.js off Apple. -->
+    <button class="btn ghost icon" id="btn-undo" title="Undo (⌘Z)" disabled>
+      <svg viewBox="0 0 24 24"><path d="M9 7V3L2 9l7 6v-4h5a4 4 0 010 8h-3v2h3a6 6 0 000-12z"/></svg>
+    </button>
+    <button class="btn ghost icon" id="btn-redo" title="Redo (⇧⌘Z)" disabled>
+      <svg viewBox="0 0 24 24"><path d="M15 7V3l7 6-7 6v-4h-5a4 4 0 000 8h3v2h-3a6 6 0 010-12z"/></svg>
+    </button>
+    <button class="btn ghost" id="btn-open">Open</button>
+    <button class="btn ghost" id="btn-add-layer" title="Add another image as a layer">+ Layer</button>
+    <button class="btn ghost" id="btn-page-add" title="Add a page below, same size (⌘⏎)">+ Page</button>
+    <button class="btn primary" id="btn-export">Export…</button>
+  </div>
+</header>
+
+<!-- =============================== EDITOR =============================== -->
+<main class="view active" id="view-editor">
+
+  <aside class="toolrail" id="toolrail">
+    <button class="tool active" data-tool="select" title="Select &amp; move  (V)">
+      <svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.5L10 19z"/></svg><span>Move</span>
+    </button>
+    <button class="tool" data-tool="paint" title="Paint brush  (B)">
+      <svg viewBox="0 0 24 24"><path d="M4 20c2 .5 4-.5 4-3 0-1.5 1-2.5 2.5-2.5L19 6l-2-2-8.5 8.5C7 14 6 15 4.5 15 2 15 3.5 18 4 20z"/></svg><span>Paint</span>
+    </button>
+    <button class="tool" data-tool="erase" title="Eraser  (E)">
+      <svg viewBox="0 0 24 24"><path d="M4 16l7-7 6 6-4 4H7zM13 7l4-4 5 5-4 4z"/></svg><span>Erase</span>
+    </button>
+    <button class="tool" data-tool="magic-erase" title="Magic eraser — paint over anything to remove it  (G)">
+      <svg viewBox="0 0 24 24"><path d="M3 21l9-9 3 3-9 9zM16 3l1.2 2.8L20 7l-2.8 1.2L16 11l-1.2-2.8L12 7l2.8-1.2zM6 4l.8 1.9L9 6.7l-2.2.8L6 9.5l-.8-2L3 6.7l2.2-.8z"/></svg><span>Magic</span>
+    </button>
+    <button class="tool" data-tool="wand" title="Magic wand — click a colour to delete it  (W)">
+      <svg viewBox="0 0 24 24"><path d="M5 19l9-9 2 2-9 9zM17 3l1 2.5L20.5 6.5 18 7.5 17 10l-1-2.5L13.5 6.5 16 5.5z"/></svg><span>Wand</span>
+    </button>
+    <button class="tool" data-tool="crop" title="Crop  (C)">
+      <svg viewBox="0 0 24 24"><path d="M7 2v15h15v-2H9V2zM2 7h2v2H2zM17 22v-3h2v3zM5 7h2v10H5z"/><path d="M7 5h10v2H7z"/></svg><span>Crop</span>
+    </button>
+    <button class="tool" data-tool="text" title="Text  (T)">
+      <svg viewBox="0 0 24 24"><path d="M4 4h16v3h-6v13h-4V7H4z"/></svg><span>Text</span>
+    </button>
+    <button class="tool" data-tool="shape" title="Shapes  (S)">
+      <svg viewBox="0 0 24 24"><path d="M3 4h8v8H3zM12 13a5 5 0 1010 0 5 5 0 10-10 0z"/></svg><span>Shape</span>
+    </button>
+    <div class="rail-sep"></div>
+    <button class="tool" data-tool="bg" title="Remove background (AI)">
+      <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 017 7c0 3-2 4.5-2 7H7c0-2.5-2-4-2-7a7 7 0 017-7zM9 18h6v2H9zM10 21h4v1h-4z"/></svg><span>Cut&nbsp;Out</span>
+    </button>
+  </aside>
+
+  <section class="stage-wrap">
+    <div class="stage-toolbar" id="stage-toolbar"></div>
+    <!-- Rulers sit outside the scrolling stage so they stay pinned; guides.js
+         repaints them against the live page rect on scroll and zoom. -->
+    <div class="stage-area" id="stage-area">
+      <div class="ruler-corner" title="Drag from a ruler to add a guide"></div>
+      <canvas class="ruler ruler-h" id="ruler-h"></canvas>
+      <canvas class="ruler ruler-v" id="ruler-v"></canvas>
+    <div class="stage" id="stage">
+      <!-- Pages stack vertically; the active one holds the live canvas. -->
+      <div class="page-stack" id="page-stack"></div>
+      <div class="canvas-host" id="canvas-host">
+        <canvas id="c"></canvas>
+      </div>
+      <div class="empty-state" id="empty-state">
+        <svg viewBox="0 0 24 24" class="big"><path d="M21 19V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2zM8.5 10a1.5 1.5 0 110-3 1.5 1.5 0 010 3zM5 19l4.5-6 3 4L16 13l3 6z"/></svg>
+        <h2>Drop an image here</h2>
+        <p>PNG, JPG, WebP, GIF, AVIF &mdash; or press <kbd>⌘O</kbd></p>
+        <div class="empty-actions">
+          <button class="btn primary" id="btn-open-2">Open Image</button>
+          <button class="btn ghost" id="btn-blank">New Blank Cover</button>
+        </div>
+      </div>
+    </div>
+    </div>
+    <div class="statusbar">
+      <span id="status-dims">—</span>
+      <span class="sep"></span>
+      <span id="status-hint">Select a tool to begin</span>
+      <span class="spacer"></span>
+      <div class="zoom-controls">
+        <button class="mini wide on" id="guides-toggle" title="Show rulers and guides">Guides</button>
+        <button class="mini wide hidden" id="guides-clear" title="Remove every guide">Clear</button>
+        <span class="sep"></span>
+      </div>
+      <div class="zoom-controls">
+        <button class="mini" id="zoom-out">−</button>
+        <span id="zoom-label">100%</span>
+        <button class="mini" id="zoom-in">+</button>
+        <button class="mini wide" id="zoom-fit">Fit</button>
+      </div>
+    </div>
+  </section>
+
+  <aside class="inspector">
+    <!-- Tool-specific panels; app.js shows one at a time -->
+    <div class="panel" data-panel="select">
+      <h3>Object</h3>
+      <div class="empty-note" id="sel-none">Nothing selected. Click an object on the canvas.</div>
+      <div id="sel-props" class="hidden">
+        <div class="row"><label>Opacity</label><input type="range" id="obj-opacity" min="0" max="100" value="100"><output id="obj-opacity-v">100</output></div>
+        <div class="row"><label>Blend</label>
+          <select id="obj-blend">
+            <option value="source-over">Normal</option>
+            <option value="multiply">Multiply</option>
+            <option value="screen">Screen</option>
+            <option value="overlay">Overlay</option>
+            <option value="darken">Darken</option>
+            <option value="lighten">Lighten</option>
+            <option value="color-dodge">Color Dodge</option>
+            <option value="soft-light">Soft Light</option>
+            <option value="hard-light">Hard Light</option>
+            <option value="difference">Difference</option>
+          </select>
+        </div>
+        <div class="btn-grid">
+          <button class="btn tiny" id="obj-front">Bring Front</button>
+          <button class="btn tiny" id="obj-back">Send Back</button>
+          <button class="btn tiny" id="obj-dup">Duplicate</button>
+          <button class="btn tiny danger" id="obj-del">Delete</button>
+        </div>
+        <div class="btn-grid">
+          <button class="btn tiny" id="obj-fliph">Flip H</button>
+          <button class="btn tiny" id="obj-flipv">Flip V</button>
+          <button class="btn tiny" id="obj-center">Center</button>
+          <button class="btn tiny" id="obj-reset">Reset Angle</button>
+        </div>
+      </div>
+
+      <h3>Image Adjustments</h3>
+      <div class="empty-note" id="adj-none">Select an image layer to adjust it.</div>
+      <div id="adj-props" class="hidden">
+        <div class="row"><label>Brightness</label><input type="range" id="adj-bright" min="-100" max="100" value="0"><output>0</output></div>
+        <div class="row"><label>Contrast</label><input type="range" id="adj-contrast" min="-100" max="100" value="0"><output>0</output></div>
+        <div class="row"><label>Saturation</label><input type="range" id="adj-sat" min="-100" max="100" value="0"><output>0</output></div>
+        <div class="row"><label>Blur</label><input type="range" id="adj-blur" min="0" max="100" value="0"><output>0</output></div>
+        <div class="row inline"><label><input type="checkbox" id="adj-gray"> Grayscale</label><label><input type="checkbox" id="adj-sepia"> Sepia</label></div>
+        <button class="btn tiny full" id="adj-reset">Reset Adjustments</button>
+      </div>
+    </div>
+
+    <div class="panel hidden" data-panel="paint">
+      <h3>Brush</h3>
+      <div class="row"><label>Size</label><input type="range" id="brush-size" min="1" max="300" value="24"><output id="brush-size-v">24</output></div>
+      <div class="row"><label>Opacity</label><input type="range" id="brush-opacity" min="1" max="100" value="100"><output id="brush-opacity-v">100</output></div>
+      <div class="row"><label>Softness</label><input type="range" id="brush-soft" min="0" max="100" value="0"><output id="brush-soft-v">0</output></div>
+      <div class="row"><label>Color</label><input type="color" id="brush-color" value="#ff3366"></div>
+      <div class="swatches" id="brush-swatches"></div>
+      <div class="row"><label>Style</label>
+        <select id="brush-type">
+          <option value="Pencil">Smooth</option>
+          <option value="Spray">Spray</option>
+          <option value="Circle">Dots</option>
+        </select>
+      </div>
+      <p class="hint">Strokes stay on their own layer, so you can move or delete them later.</p>
+    </div>
+
+    <div class="panel hidden" data-panel="erase">
+      <h3>Eraser</h3>
+      <div class="row"><label>Size</label><input type="range" id="erase-size" min="1" max="300" value="40"><output id="erase-size-v">40</output></div>
+      <div class="row"><label>Softness</label><input type="range" id="erase-soft" min="0" max="100" value="20"><output id="erase-soft-v">20</output></div>
+      <p class="hint">Erases pixels from the selected image layer. Use <b>Magic</b> instead if you want the gap filled in automatically.</p>
+    </div>
+
+    <div class="panel hidden" data-panel="magic-erase">
+      <h3>Magic Eraser</h3>
+      <p class="hint">Paint over what you want gone. The area is rebuilt from the surrounding image &mdash; no cloud, no upload.</p>
+      <div class="row"><label>Brush</label><input type="range" id="mg-size" min="4" max="400" value="60"><output id="mg-size-v">60</output></div>
+      <div class="row"><label>Quality</label>
+        <select id="mg-quality">
+          <option value="0">Draft &mdash; fastest</option>
+          <option value="1" selected>Normal</option>
+          <option value="2">Best &mdash; slowest</option>
+        </select>
+      </div>
+      <div class="btn-grid">
+        <button class="btn primary full" id="mg-apply">Erase Marked Area</button>
+      </div>
+      <button class="btn tiny full" id="mg-clear">Clear Marks</button>
+      <div class="progress hidden" id="mg-progress"><div class="track"><div class="bar"></div></div><span></span></div>
+    </div>
+
+    <div class="panel hidden" data-panel="wand">
+      <h3>Magic Wand</h3>
+      <p class="hint">Click a colour on the image to knock it out. Great for flat or near-flat backdrops.</p>
+      <div class="row"><label>Tolerance</label><input type="range" id="wand-tol" min="1" max="120" value="32"><output id="wand-tol-v">32</output></div>
+      <div class="row"><label>Feather</label><input type="range" id="wand-feather" min="0" max="10" value="1"><output id="wand-feather-v">1</output></div>
+      <div class="row inline"><label><input type="checkbox" id="wand-contig" checked> Contiguous only</label></div>
+      <p class="hint" id="wand-status">Waiting for a click…</p>
+    </div>
+
+    <div class="panel hidden" data-panel="crop">
+      <h3>Crop</h3>
+      <div class="row"><label>Ratio</label>
+        <select id="crop-ratio">
+          <option value="free">Freeform</option>
+          <optgroup label="Book covers">
+            <option value="0.6667">KDP 6×9 (2:3)</option>
+            <option value="0.625">5×8</option>
+            <option value="0.6522">5.5×8.5</option>
+            <option value="0.7727">8.5×11</option>
+            <option value="0.6667">Audiobook 1:1.5</option>
+          </optgroup>
+          <optgroup label="General">
+            <option value="1">Square 1:1</option>
+            <option value="0.75">3:4</option>
+            <option value="1.3333">4:3</option>
+            <option value="1.7778">16:9</option>
+            <option value="0.5625">9:16</option>
+          </optgroup>
+        </select>
+      </div>
+      <div class="row two"><label>W</label><input type="number" id="crop-w" min="1"><label>H</label><input type="number" id="crop-h" min="1"></div>
+      <div class="row two"><label>X</label><input type="number" id="crop-x" min="0"><label>Y</label><input type="number" id="crop-y" min="0"></div>
+      <div class="btn-grid">
+        <button class="btn primary full" id="crop-apply">Apply Crop</button>
+      </div>
+      <button class="btn tiny full" id="crop-reset">Reset Selection</button>
+      <h3>Canvas</h3>
+      <div class="row two"><label>W</label><input type="number" id="canvas-w" min="1"><label>H</label><input type="number" id="canvas-h" min="1"></div>
+      <button class="btn tiny full" id="canvas-resize">Resize Canvas</button>
+    </div>
+
+    <div class="panel hidden" data-panel="text">
+      <h3>Cover Title Presets</h3>
+      <div class="style-grid" id="style-grid"></div>
+      <button class="btn primary full" id="text-add">Add Text Layer</button>
+
+      <h3>Type</h3>
+      <div class="row"><label>Font</label><select id="text-font"></select></div>
+      <div class="row"><label>Size</label><input type="range" id="text-size" min="8" max="400" value="72"><output id="text-size-v">72</output></div>
+      <div class="row"><label>Weight</label>
+        <select id="text-weight">
+          <option value="normal">Regular</option><option value="bold" selected>Bold</option>
+          <option value="900">Black</option><option value="300">Light</option>
+        </select>
+      </div>
+      <div class="row"><label>Tracking</label><input type="range" id="text-track" min="-100" max="1200" value="0"><output id="text-track-v">0</output></div>
+      <div class="row"><label>Leading</label><input type="range" id="text-lead" min="50" max="250" value="110"><output id="text-lead-v">110</output></div>
+      <div class="row"><label>Align</label>
+        <div class="seg" id="text-align">
+          <button data-v="left">L</button><button data-v="center" class="on">C</button><button data-v="right">R</button>
+        </div>
+      </div>
+      <div class="row inline">
+        <label><input type="checkbox" id="text-italic"> Italic</label>
+        <label><input type="checkbox" id="text-upper"> UPPERCASE</label>
+      </div>
+
+      <h3>Fill</h3>
+      <div class="row"><label>Type</label>
+        <select id="fill-type"><option value="solid">Solid</option><option value="gradient">Gradient</option></select>
+      </div>
+      <div class="row"><label>Color</label><input type="color" id="fill-c1" value="#ffffff"></div>
+      <div class="row grad-only hidden"><label>To</label><input type="color" id="fill-c2" value="#ffcc33"></div>
+      <div class="row grad-only hidden"><label>Angle</label><input type="range" id="fill-angle" min="0" max="360" value="90"><output id="fill-angle-v">90</output></div>
+
+      <h3>Outline</h3>
+      <div class="row"><label>Width</label><input type="range" id="stroke-w" min="0" max="40" value="0"><output id="stroke-w-v">0</output></div>
+      <div class="row"><label>Color</label><input type="color" id="stroke-c" value="#000000"></div>
+
+      <h3>Glow / Shadow</h3>
+      <div class="row"><label>Blur</label><input type="range" id="sh-blur" min="0" max="120" value="0"><output id="sh-blur-v">0</output></div>
+      <div class="row"><label>Offset X</label><input type="range" id="sh-x" min="-60" max="60" value="0"><output id="sh-x-v">0</output></div>
+      <div class="row"><label>Offset Y</label><input type="range" id="sh-y" min="-60" max="60" value="0"><output id="sh-y-v">0</output></div>
+      <div class="row"><label>Color</label><input type="color" id="sh-c" value="#000000"></div>
+
+      <h3>3D Extrude</h3>
+      <div class="row"><label>Depth</label><input type="range" id="ex-depth" min="0" max="60" value="0"><output id="ex-depth-v">0</output></div>
+      <div class="row"><label>Angle</label><input type="range" id="ex-angle" min="0" max="360" value="45"><output id="ex-angle-v">45</output></div>
+      <div class="row"><label>Color</label><input type="color" id="ex-color" value="#222222"></div>
+    </div>
+
+    <div class="panel hidden" data-panel="shape">
+      <h3>Add Shape</h3>
+      <!-- Populated from the catalogue in js/shapes.js. -->
+      <div class="shape-grid" id="shape-grid"></div>
+      <h3>Style</h3>
+      <div class="row"><label>Fill</label><input type="color" id="shape-fill" value="#111111"></div>
+      <div class="row"><label>Stroke</label><input type="color" id="shape-stroke" value="#ffffff"></div>
+      <div class="row"><label>Stroke W</label><input type="range" id="shape-sw" min="0" max="40" value="0"><output id="shape-sw-v">0</output></div>
+      <div class="row"><label>Radius</label><input type="range" id="shape-radius" min="0" max="200" value="0"><output id="shape-radius-v">0</output></div>
+      <h3>Cover Helpers</h3>
+      <button class="btn tiny full" id="shape-scrim">Add Bottom Scrim (title bed)</button>
+      <button class="btn tiny full" id="shape-vignette">Add Vignette</button>
+    </div>
+
+    <div class="panel hidden" data-panel="bg">
+      <h3>Remove Background</h3>
+      <p class="hint">The model runs in this browser — your image is never uploaded. The
+        weights themselves are downloaded once and kept here.</p>
+      <div class="row"><label>Model</label><select id="bg-model"></select></div>
+      <div id="bg-install" class="hidden">
+        <p class="hint warn">This model isn't downloaded yet.</p>
+        <button class="btn full" id="bg-download">Download Model</button>
+        <div class="progress hidden" id="bg-progress"><div class="track"><div class="bar"></div></div><span></span></div>
+      </div>
+      <div class="row"><label>Edge</label><input type="range" id="bg-contrast" min="1" max="30" value="6"><output id="bg-contrast-v">6</output></div>
+      <div class="row"><label>Expand</label><input type="range" id="bg-bias" min="-40" max="40" value="0"><output id="bg-bias-v">0</output></div>
+      <div class="row"><label>Feather</label><input type="range" id="bg-feather" min="0" max="10" value="1"><output id="bg-feather-v">1</output></div>
+      <button class="btn primary full" id="bg-run">Cut Out Subject</button>
+      <div class="progress hidden" id="bg-run-progress"><div class="track"><div class="bar indeterminate"></div></div><span>Working…</span></div>
+      <h3>After the cut-out</h3>
+      <button class="btn tiny full" id="bg-fill">Fill Background With Colour</button>
+      <div class="row"><label>Colour</label><input type="color" id="bg-fill-color" value="#101318"></div>
+    </div>
+
+    <!-- Layers is always visible under the active panel -->
+    <div class="layers">
+      <h3>Layers <span class="count" id="layer-count">0</span></h3>
+      <ul id="layer-list"></ul>
+    </div>
+  </aside>
+</main>
+
+<!-- ============================== CONVERTER ============================== -->
+<main class="view" id="view-convert">
+  <section class="convert-wrap">
+    <div class="convert-left">
+      <div class="dropzone" id="conv-drop">
+        <svg viewBox="0 0 24 24"><path d="M12 3l5 5h-3v6h-4V8H7zM4 17h16v3H4z"/></svg>
+        <p><b>Drop PNG files here</b></p>
+        <p class="sub">or</p>
+        <button class="btn" id="conv-add">Choose Files…</button>
+      </div>
+      <div class="filelist-head">
+        <span id="conv-count">No files</span>
+        <button class="btn tiny ghost" id="conv-clear">Clear</button>
+      </div>
+      <ul class="filelist" id="conv-list"></ul>
+    </div>
+
+    <div class="convert-right">
+      <h3>Output</h3>
+      <div class="row"><label>Format</label>
+        <select id="conv-format">
+          <option value="jpeg" selected>JPG</option>
+          <option value="png">PNG</option>
+          <option value="webp">WebP</option>
+          <option value="pdf">PDF</option>
+        </select>
+      </div>
+
+      <div id="conv-pdf" class="hidden">
+        <div class="row inline"><label><input type="checkbox" id="conv-pdf-combine"> Combine all into one PDF</label></div>
+        <div class="row hidden" id="conv-pdf-name-row"><label>Name</label><input type="text" id="conv-pdf-name" placeholder="combined" maxlength="60"></div>
+        <div class="row"><label>Page</label>
+          <select id="conv-pdf-page">
+            <option value="auto" selected>Match each image</option>
+            <option value="letter">US Letter</option>
+            <option value="a4">A4</option>
+            <option value="a5">A5</option>
+            <option value="legal">US Legal</option>
+            <option value="a3">A3</option>
+            <option value="tabloid">Tabloid</option>
+          </select>
+        </div>
+        <div class="row"><label>DPI</label>
+          <select id="conv-pdf-dpi">
+            <option value="300" selected>300 — print</option>
+            <option value="600">600 — fine art</option>
+            <option value="150">150 — proof</option>
+            <option value="72">72 — screen</option>
+          </select>
+        </div>
+        <div class="row hidden" id="conv-pdf-margin-row"><label>Margin</label>
+          <select id="conv-pdf-margin">
+            <option value="0" selected>None (full bleed)</option>
+            <option value="18">0.25 in</option>
+            <option value="36">0.5 in</option>
+            <option value="72">1 in</option>
+          </select>
+        </div>
+        <div class="row"><label>Image</label>
+          <select id="conv-pdf-img">
+            <option value="jpeg" selected>JPG inside PDF</option>
+            <option value="png">PNG inside PDF — lossless</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row"><label>Quality</label>
+        <select id="conv-preset">
+          <option value="max" selected>Maximum — no quality loss</option>
+          <option value="maxSmaller">Maximum — smaller file (trellis)</option>
+          <option value="high">High (95)</option>
+          <option value="balanced">Balanced (85)</option>
+          <option value="custom">Custom…</option>
+        </select>
+      </div>
+      <div class="preset-note" id="conv-preset-note"></div>
+
+      <div id="conv-custom" class="hidden">
+        <div class="row"><label>Level</label><input type="range" id="conv-quality" min="1" max="100" value="95"><output id="conv-quality-v">95</output></div>
+        <div class="row"><label>Chroma</label>
+          <select id="conv-chroma">
+            <option value="4:4:4" selected>4:4:4 — full colour detail</option>
+            <option value="4:2:0">4:2:0 — smaller, softer colour</option>
+          </select>
+        </div>
+        <div class="row inline"><label><input type="checkbox" id="conv-mozjpeg" checked> Use MozJPEG's trellis quantisation</label></div>
+      </div>
+
+      <h3>Transparency</h3>
+      <div class="row"><label>Matte</label><input type="color" id="conv-bg" value="#ffffff"></div>
+      <p class="hint">JPG has no transparency. Any transparent pixels land on this colour.</p>
+
+      <h3>Resize <span class="opt">(optional)</span></h3>
+      <div class="row two wide"><label>Max W</label><input type="number" id="conv-maxw" placeholder="—" min="0"><label>Max H</label><input type="number" id="conv-maxh" placeholder="—" min="0"></div>
+
+      <h3>Files</h3>
+      <p class="hint">Pixels are carried over exactly; EXIF and embedded colour
+        profiles are not — the browser encoders write a clean file.</p>
+      <div class="row"><label>Suffix</label><input type="text" id="conv-suffix" placeholder="none" maxlength="24"></div>
+      <div class="row inline"><label><input type="checkbox" id="conv-overwrite"> Overwrite existing files</label></div>
+      <div class="row"><label>Folder</label><button class="btn tiny" id="conv-outdir">Choose…</button></div>
+      <div class="outdir" id="conv-outdir-label">Choose a folder, or results download as a ZIP</div>
+
+      <button class="btn primary full big" id="conv-run">Convert</button>
+      <div class="progress hidden" id="conv-progress"><div class="track"><div class="bar"></div></div><span></span></div>
+      <div class="conv-summary hidden" id="conv-summary"></div>
+    </div>
+  </section>
+</main>
+
+<div class="toast-host" id="toasts"></div>
+
+<div class="modal-host hidden" id="modal-host">
+  <div class="modal" id="modal"></div>
+</div>
+
+<!--
+  Order matters: each of these is an IIFE that assigns a global the next one
+  reads. The three esbuild bundles (codecs, pdfout, bgremove) are deliberately
+  absent — js/lazy.js pulls them in on first use so the editor's first paint
+  does not carry a few megabytes of WASM nobody has asked for yet.
+-->
+<script src="vendor/fabric.min.js"></script>
+<script src="js/util.js"></script>
+<script src="js/files.js"></script>
+<script src="js/lazy.js"></script>
+<script src="js/persist.js"></script>
+<script src="js/covertext.js"></script>
+<script src="js/textstyles.js"></script>
+<script src="js/history.js"></script>
+<script src="js/pixelops.js"></script>
+<script src="js/shapes.js"></script>
+<script src="js/guides.js"></script>
+<script src="js/editor.js"></script>
+<script src="js/convert.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
