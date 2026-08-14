@@ -14,9 +14,12 @@ import FreeConvaStudioFrame from "./FreeConvaStudioFrame";
 // Kept under ~60 / ~160 characters. Past that Google truncates the title and
 // rewrites the description itself, and the brand suffix from the layout's
 // title template counts toward the budget.
-const TITLE = "Free Conva Studio — PNG to JPG With No Quality Loss";
+// Leads with the editor: the tool is a full canvas editor that also converts,
+// and a converter-only title undersold it everywhere the page gets shared.
+// "Lossless PNG to JPG" is kept because it is the phrase people search for.
+const TITLE = "Free Conva Studio — Image Editor & Lossless PNG to JPG";
 const DESCRIPTION =
-  "Convert PNG to JPG at quality 100 with 4:4:4 chroma — no colour subsampling, no upload. Plus a layered cover editor, magic eraser and print-ready PDF export.";
+  "A layered cover editor with book-title presets, magic eraser and background removal — plus batch PNG to JPG at quality 100 and 4:4:4 chroma. No upload.";
 
 const URL = `${siteConfig.url}/tools/free-conva-studio`;
 

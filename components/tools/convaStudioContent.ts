@@ -13,7 +13,7 @@
 
 export const CONVA_STUDIO_NAME = "Free Conva Studio";
 
-export const CONVA_STUDIO_TAGLINE = "Lossless PNG to JPG converter & cover editor";
+export const CONVA_STUDIO_TAGLINE = "Cover editor & lossless PNG to JPG converter";
 
 export const CONVA_STUDIO_INTRO =
   "Free Conva Studio converts PNG files to JPG without throwing away anything it does not have to. It encodes at quality 100 with 4:4:4 chroma — full colour resolution, no subsampling — using a real MozJPEG encoder compiled to WebAssembly, not the browser's built-in one, which quietly halves colour detail on every file it touches. The same workspace is also a layered cover editor: multi-page canvas, 14 book-title presets, a content-aware magic eraser, background removal and print-ready PDF export. Everything runs on your own machine. No account, no upload, no server — your images never leave the browser.";

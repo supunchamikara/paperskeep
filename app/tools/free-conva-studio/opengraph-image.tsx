@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 
-export const alt = "Free Conva Studio — lossless PNG to JPG converter and cover editor";
+export const alt = "Free Conva Studio — layered cover editor and lossless PNG to JPG converter";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -75,7 +75,7 @@ export default function CoverStudioOgImage() {
           </div>
           {/* Satori needs a single text child unless display is set explicitly. */}
           <div style={{ fontSize: "30px", color: "#93A2B7", maxWidth: "960px" }}>
-            PNG to JPG at quality 100 and 4:4:4 chroma — entirely in your browser
+            Layered cover editor, magic eraser and lossless PNG to JPG — all in your browser
           </div>
         </div>
 
