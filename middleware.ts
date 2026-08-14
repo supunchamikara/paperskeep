@@ -64,7 +64,13 @@ export const config = {
      * /sitemap.xml, /rss.xml, /llms.txt) are public and read no session, so
      * skipping them is correct too. /admin has no extension and is untouched —
      * it is the one area this middleware gates.
+     *
+     * _vercel/ is Vercel's own namespace. Web Analytics loads its script from
+     * /_vercel/insights/script.js (already skipped by the .js rule) but beacons
+     * each page view to /_vercel/insights/event, which has no extension — so
+     * without this it would cost one auth call per view, the same waste the
+     * asset rule above exists to prevent.
      */
-    "/((?!_next/|favicon\\.ico$|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|bmp|html|htm|css|js|mjs|map|json|wasm|onnx|woff|woff2|ttf|otf|eot|txt|xml|pdf|zip|epub|csv|mp4|webm)$).*)",
+    "/((?!_next/|_vercel/|favicon\\.ico$|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|bmp|html|htm|css|js|mjs|map|json|wasm|onnx|woff|woff2|ttf|otf|eot|txt|xml|pdf|zip|epub|csv|mp4|webm)$).*)",
   ],
 };

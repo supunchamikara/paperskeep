@@ -5,6 +5,9 @@ import ThemeProvider from "@/components/ThemeProvider";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import Analytics from "@/components/Analytics";
+// Aliased: the local Analytics above is our own /api/track beacon, this one
+// reports to the Vercel Web Analytics dashboard. They run side by side.
+import { Analytics as VercelAnalytics } from "@vercel/analytics/next";
 import JsonLd from "@/components/JsonLd";
 import "./globals.css";
 
@@ -147,6 +150,7 @@ export default function RootLayout({
           <main id="main">{children}</main>
           <Footer />
           <Analytics />
+          <VercelAnalytics />
         </ThemeProvider>
       </body>
     </html>
