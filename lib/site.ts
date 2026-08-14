@@ -27,6 +27,11 @@ const nav: NavItem[] = [
         href: "/tools/cover-designer",
         description: "Book cover maker — PNG & JPG",
       },
+      {
+        label: "Free Conva Studio",
+        href: "/tools/free-conva-studio",
+        description: "Lossless PNG→JPG converter & editor",
+      },
     ],
   },
   { label: "About", href: "/about" },

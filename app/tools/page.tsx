@@ -4,6 +4,10 @@ import JsonLd from "@/components/JsonLd";
 import { siteConfig } from "@/lib/site";
 // Types-only module: importing it here does not pull the tool's fonts or
 // client bundle into the index page, and keeps the preset count honest.
+import {
+  CONVA_STUDIO_NAME,
+  CONVA_STUDIO_TAGLINE,
+} from "@/components/tools/convaStudioContent";
 import { COVER_STYLES } from "./cover-designer/coverStyles";
 
 const TITLE = "Tools — Free Browser-Based Tools";
@@ -61,6 +65,13 @@ const tools: Tool[] = [
     name: "Cover Designer",
     tagline: "Book cover maker — PNG & JPG",
     description: `Upload an image, set your title and author in professional cover typography — ${COVER_STYLES.length} genre styles, a library of book-cover typefaces, shadows, outlines and rules — then export a Kindle, print or audiobook cover as a PNG or JPG.`,
+  },
+  {
+    href: "/tools/free-conva-studio",
+    name: CONVA_STUDIO_NAME,
+    tagline: CONVA_STUDIO_TAGLINE,
+    description:
+      "Convert PNG to JPG at quality 100 with 4:4:4 chroma — full colour resolution, no subsampling, and a real MozJPEG encoder instead of the browser's, which quietly halves colour detail. Batch-convert whole folders, or use the layered editor for covers, magic-eraser retouching and print-ready PDF.",
   },
 ];
 
