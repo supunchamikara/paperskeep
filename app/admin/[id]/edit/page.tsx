@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getAdminPost, updatePost } from "../../actions";
+import { visibilityOf } from "@/lib/schedule";
 import PostForm from "@/components/admin/PostForm";
 
 export const metadata: Metadata = {
@@ -29,7 +30,12 @@ export default async function EditPostPage({
       <p className="mb-8 font-body text-[15px] text-muted">
         Editing “{post.title}”
       </p>
-      <PostForm action={action} post={post} submitLabel="Save changes" />
+      <PostForm
+        action={action}
+        post={post}
+        submitLabel="Save changes"
+        defaultVisibility={visibilityOf(post)}
+      />
     </div>
   );
 }

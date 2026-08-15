@@ -10,12 +10,15 @@ export default function PostRowActions({
   title,
   published,
   featured,
+  scheduled = false,
 }: {
   id: string;
   slug: string;
   title: string;
   published: boolean;
   featured: boolean;
+  /** Published, but still waiting for its `publish_at`. */
+  scheduled?: boolean;
 }) {
   const [pending, startTransition] = useTransition();
 
@@ -34,6 +37,18 @@ export default function PostRowActions({
       >
         Edit
       </Link>
+      {/* A scheduled post is already `published`, so the single toggle would
+          only offer to unpublish it — skipping the timer needs its own button. */}
+      {scheduled && (
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => startTransition(() => togglePublish(id, true))}
+          className="font-heading text-[13px] font-semibold text-muted hover:text-accent disabled:opacity-50"
+        >
+          Publish now
+        </button>
+      )}
       <button
         type="button"
         disabled={pending}
@@ -42,7 +57,7 @@ export default function PostRowActions({
         }
         className="font-heading text-[13px] font-semibold text-muted hover:text-accent disabled:opacity-50"
       >
-        {published ? "Unpublish" : "Publish"}
+        {published ? (scheduled ? "Cancel" : "Unpublish") : "Publish"}
       </button>
       <button
         type="button"

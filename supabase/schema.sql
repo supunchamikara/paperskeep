@@ -98,13 +98,26 @@ create table if not exists public.posts (
   author       text,
   featured     boolean not null default false,
   published    boolean not null default true,
+  -- Scheduled publishing: null = live as soon as `published` is true; a future
+  -- timestamp holds the post back until then (see the anon policy below).
+  publish_at   timestamptz,
   date         date not null default current_date,
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now()
 );
 
+-- Additive migration for databases created before publish_at existed
+-- (`create table if not exists` above is a no-op for them).
+alter table public.posts
+  add column if not exists publish_at timestamptz;
+
 create index if not exists posts_published_date_idx
   on public.posts (published, date desc);
+
+-- The admin dashboard counts and lists pending posts by this column.
+create index if not exists posts_publish_at_idx
+  on public.posts (publish_at)
+  where publish_at is not null;
 
 -- Public listings sort newest-added first, so index that ordering too.
 create index if not exists posts_published_created_at_idx
@@ -127,13 +140,17 @@ create trigger posts_set_updated_at
 -- Row Level Security ------------------------------------------------
 alter table public.posts enable row level security;
 
--- Anyone (anon key) can read PUBLISHED posts only.
+-- Anyone (anon key) can read PUBLISHED posts only — and a scheduled post is
+-- not published yet. `now()` is evaluated per query, so a post scheduled for
+-- 09:00 becomes readable at 09:00 with nothing else running: no cron job, no
+-- rebuild, nothing that can silently stop working. The site's ISR window (60s)
+-- is all that stands between the timestamp and the post appearing.
 drop policy if exists "Public can read published posts" on public.posts;
 create policy "Public can read published posts"
   on public.posts
   for select
   to anon
-  using (published = true);
+  using (published = true and (publish_at is null or publish_at <= now()));
 
 -- Signed-in admins can read everything (including drafts).
 drop policy if exists "Admins can read all posts" on public.posts;

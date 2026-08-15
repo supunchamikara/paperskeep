@@ -7,9 +7,26 @@ import { createClient } from "@/utils/supabase/server";
 import type { PostRow } from "@/lib/posts";
 import { siteConfig } from "@/lib/site";
 import { slugifyTerm } from "@/lib/slug";
+import {
+  MAX_SCHEDULE_MONTHS,
+  SCHEDULE_GRACE_MS,
+  maxScheduleDate,
+} from "@/lib/schedule";
 
 export interface ActionResult {
   error?: string;
+}
+
+/**
+ * Turn a write failure into something the admin can act on. `publish_at` is the
+ * one column this app can be deployed without (it arrived with scheduling), and
+ * "column posts.publish_at does not exist" doesn't tell anyone what to do.
+ */
+function saveError(error: { code?: string; message: string }): string {
+  if (error.code === "23505") return "A post with that slug already exists.";
+  if (error.code === "42703" && error.message.includes("publish_at"))
+    return "Scheduling needs a database update: run supabase/schema.sql in the Supabase SQL editor, then save again.";
+  return error.message;
 }
 
 const CATEGORIES: readonly string[] = siteConfig.categories;
@@ -22,6 +39,42 @@ function slugify(input: string): string {
     .replace(/\s+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "");
+}
+
+/**
+ * Resolve the form's publishing choice into the two columns that carry it.
+ *
+ * - publish  → live as soon as it saves
+ * - schedule → published, held back by `publish_at` until that instant
+ * - draft    → not published, and any pending schedule is dropped
+ *
+ * The client sends `publishAt` as a UTC ISO string (it converts the picker's
+ * local wall-clock time itself), so nothing here has to guess a time zone.
+ */
+function parseSchedule(formData: FormData):
+  | { error: string }
+  | { published: boolean; publish_at: string | null } {
+  const visibility = String(formData.get("visibility") ?? "publish");
+
+  if (visibility === "draft") return { published: false, publish_at: null };
+  if (visibility !== "schedule") return { published: true, publish_at: null };
+
+  const raw = String(formData.get("publishAt") ?? "").trim();
+  const when = new Date(raw);
+  if (!raw || Number.isNaN(when.getTime()))
+    return { error: "Pick the date and time this post should go live." };
+
+  const now = Date.now();
+  if (when.getTime() < now - SCHEDULE_GRACE_MS)
+    return {
+      error: "That publish time has already passed — pick a future one.",
+    };
+  if (when.getTime() > maxScheduleDate(new Date(now)).getTime())
+    return {
+      error: `Posts can be scheduled up to ${MAX_SCHEDULE_MONTHS} month ahead.`,
+    };
+
+  return { published: true, publish_at: when.toISOString() };
 }
 
 /** Parse + validate the shared post form. */
@@ -39,12 +92,14 @@ function parseForm(formData: FormData) {
     .map((t) => t.trim())
     .filter(Boolean);
   const featured = formData.get("featured") === "on";
-  const published = formData.get("published") === "on";
 
   if (!title) return { error: "Title is required." as const };
   if (!slug) slug = slugify(title);
   if (!CATEGORIES.includes(category))
     return { error: "Invalid category." as const };
+
+  const schedule = parseSchedule(formData);
+  if ("error" in schedule) return { error: schedule.error };
 
   return {
     values: {
@@ -58,7 +113,8 @@ function parseForm(formData: FormData) {
       date: date || new Date().toISOString().slice(0, 10),
       tags,
       featured,
-      published,
+      published: schedule.published,
+      publish_at: schedule.publish_at,
     },
   };
 }
@@ -111,11 +167,7 @@ export async function createPost(
   const supabase = createClient(await cookies());
   const { error } = await supabase.from("posts").insert(parsed.values);
 
-  if (error) {
-    if (error.code === "23505")
-      return { error: "A post with that slug already exists." };
-    return { error: error.message };
-  }
+  if (error) return { error: saveError(error) };
 
   revalidatePublic(parsed.values);
   redirect("/admin");
@@ -143,11 +195,7 @@ export async function updatePost(
     .update(parsed.values)
     .eq("id", id);
 
-  if (error) {
-    if (error.code === "23505")
-      return { error: "A post with that slug already exists." };
-    return { error: error.message };
-  }
+  if (error) return { error: saveError(error) };
 
   revalidatePublic(parsed.values, before as PostSurfaces | null);
   redirect("/admin");
@@ -165,12 +213,16 @@ export async function deletePost(id: string) {
   revalidatePublic(data as PostSurfaces | null);
 }
 
-/** Quick publish/unpublish toggle from the dashboard. */
+/**
+ * Quick publish/unpublish toggle from the dashboard. Either way the pending
+ * schedule is cleared: "Publish now" means now, and an unpublished post that
+ * kept its timer would quietly republish itself later.
+ */
 export async function togglePublish(id: string, published: boolean) {
   const supabase = createClient(await cookies());
   const { data } = await supabase
     .from("posts")
-    .update({ published })
+    .update({ published, publish_at: null })
     .eq("id", id)
     .select(SURFACE_COLUMNS)
     .maybeSingle();
@@ -199,11 +251,13 @@ export interface AdminPostsPage {
   posts: PostRow[];
   total: number;
   publishedTotal: number;
+  scheduledTotal: number;
 }
 
 /**
  * Admin-only, paginated fetch of posts (drafts included), newest first.
- * Returns the requested page plus total + published counts for the header.
+ * Returns the requested page plus the header counts. "Published" here means
+ * live *now*, so a scheduled post is counted once, under `scheduledTotal`.
  */
 export async function getAdminPosts(
   page = 1,
@@ -212,8 +266,7 @@ export async function getAdminPosts(
   const supabase = createClient(await cookies());
   const from = Math.max(0, (page - 1) * perPage);
   const to = from + perPage - 1;
-
-  const [pageRes, publishedRes] = await Promise.all([
+  const [pageRes, publishedRes, scheduledRes] = await Promise.all([
     supabase
       .from("posts")
       .select("*", { count: "exact" })
@@ -221,17 +274,32 @@ export async function getAdminPosts(
       .order("created_at", { ascending: false })
       .order("date", { ascending: false })
       .range(from, to),
+    // Everything flagged published — scheduled posts included, since they
+    // carry the flag too. Split apart below.
     supabase
       .from("posts")
       .select("id", { count: "exact", head: true })
       .eq("published", true),
+    supabase
+      .from("posts")
+      .select("id", { count: "exact", head: true })
+      .eq("published", true)
+      .gt("publish_at", new Date().toISOString()),
   ]);
 
-  if (pageRes.error) return { posts: [], total: 0, publishedTotal: 0 };
+  if (pageRes.error)
+    return { posts: [], total: 0, publishedTotal: 0, scheduledTotal: 0 };
+
+  // Deriving "live now" by subtraction keeps the header honest even before
+  // supabase/schema.sql has been re-run: the scheduled query is the only one
+  // naming publish_at, so it simply counts 0 and the split collapses to the
+  // pre-scheduling numbers.
+  const scheduledTotal = scheduledRes.count ?? 0;
   return {
     posts: (pageRes.data as PostRow[]) ?? [],
     total: pageRes.count ?? 0,
-    publishedTotal: publishedRes.count ?? 0,
+    publishedTotal: Math.max(0, (publishedRes.count ?? 0) - scheduledTotal),
+    scheduledTotal,
   };
 }
 

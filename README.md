@@ -227,8 +227,12 @@ the admin panel is where you create, edit, publish, and delete them.
 1. **Create the tables.** Open the Supabase Dashboard → **SQL Editor** and run
    [`supabase/schema.sql`](supabase/schema.sql). This creates the `posts` and
    `subscribers` tables with Row Level Security:
-   - Public (anon key) can **read published posts** only.
+   - Public (anon key) can **read published posts** only — and a post scheduled
+     for later doesn't count as published until its time comes.
    - Signed-in admins can read drafts and **create / edit / delete**.
+
+   The file is safe to re-run: that is how existing databases pick up later
+   additions (the `publish_at` column behind scheduled posts, for one).
 
 2. **Add the service-role key** to `.env.local` (server-only, never commit it):
    ```bash
@@ -250,11 +254,30 @@ later, create them in the Supabase Dashboard
 
 ### What the admin panel does
 
-- **Dashboard** (`/admin`) — table of all posts (published + drafts) with
-  inline **publish/unpublish**, **edit**, **view**, and **delete**.
+- **Dashboard** (`/admin`) — table of all posts (published, scheduled and
+  drafts) with inline **publish/unpublish**, **edit**, **view**, and **delete**.
+  A scheduled row shows its go-live time and gets a **Publish now** button.
 - **New / Edit** — full editor for every field: title, auto-slug, category,
-  excerpt, cover image, author, date, tags, the Markdown/MDX body, plus
-  **Featured** and **Published** toggles.
+  excerpt, cover image, author, date, tags, the Markdown/MDX body, a
+  **Featured** toggle, and a **Publishing** choice of *Publish now*,
+  *Schedule*, or *Draft*.
+
+### Scheduled posts
+
+Choose **Schedule** on the new/edit page and pick a date and time up to **one
+month ahead** (times are entered and shown in your own time zone; they're stored
+as UTC). Until then the post is invisible everywhere the public sees — pages,
+sitemap, RSS, `/llms.txt` and search.
+
+Nothing has to be running for it to go live. The post carries a `publish_at`
+timestamp and the anon read policy requires `publish_at is null or publish_at <=
+now()`, so Postgres itself opens the gate at the appointed second — no cron job,
+no scheduled function, nothing that can quietly stop working. Public pages
+revalidate every 60s, so the article appears within about a minute of its time.
+
+The rules (the one-month ceiling, what counts as scheduled) live in
+[`lib/schedule.ts`](lib/schedule.ts), shared by the form, the server action and
+the dashboard.
 - Writing `<ProductCard … />` in the body renders the affiliate card, exactly
   like the file-based posts.
 - Saving revalidates the affected public pages (`/`, `/articles`, the post,

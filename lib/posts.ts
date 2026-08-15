@@ -22,6 +22,8 @@ export interface PostRow {
   author: string | null;
   featured: boolean;
   published: boolean;
+  /** Scheduled publishing: null = live now, a future timestamp = pending. */
+  publish_at: string | null;
   date: string; // ISO date
   created_at: string;
   updated_at: string;
@@ -81,20 +83,64 @@ export function mapPost(row: PostRow): Post {
 const stripContent = ({ content, ...meta }: Post): PostMeta => meta;
 
 /**
+ * PostgREST filter for "live by now": `publish_at` unset, or already past.
+ *
+ * The anon RLS policy enforces exactly this in the database, so it is the
+ * authority — but a policy lives in a SQL file someone has to remember to
+ * re-run, and the cost of it being stale is a scheduled post going public
+ * early. Repeating the rule here costs one `or()` per query and means the
+ * site's own pages hold the line either way.
+ */
+const liveNow = () =>
+  `publish_at.is.null,publish_at.lte.${new Date().toISOString()}`;
+
+/** Postgres `undefined_column` — the schema migration hasn't been run. */
+const UNDEFINED_COLUMN = "42703";
+
+interface QueryResult<T> {
+  data: T | null;
+  error: { code?: string; message: string } | null;
+}
+
+/**
+ * Run a query with the scheduling filter applied, and again without it if the
+ * database has no `publish_at` column yet.
+ *
+ * Deploy order shouldn't be able to take the site down. Without this, shipping
+ * the code before running supabase/schema.sql makes every public read fail —
+ * which the callers below turn into an empty site, feeds and sitemap included.
+ * The fallback costs one wasted round-trip in that window and behaves exactly
+ * as the site did before scheduling existed.
+ */
+async function selectLive<T>(
+  build: (live: boolean) => PromiseLike<QueryResult<T>>
+): Promise<QueryResult<T>> {
+  const result = await build(true);
+  if (result.error?.code === UNDEFINED_COLUMN) {
+    console.warn(
+      "posts.publish_at is missing — run supabase/schema.sql to enable scheduled publishing."
+    );
+    return build(false);
+  }
+  return result;
+}
+
+/**
  * All published posts, most recently added first. `created_at` leads the sort
  * (not `date`) so a freshly added post always lands on top, even when it's
  * backdated — `date` is a date-only column and would otherwise bury it.
+ * Posts scheduled for later are excluded until their time comes.
  * Returns [] if Supabase isn't ready.
  */
 export async function getAllPosts(): Promise<PostMeta[]> {
   try {
     const supabase = createPublicClient();
-    const { data, error } = await supabase
-      .from("posts")
-      .select("*")
-      .eq("published", true)
-      .order("created_at", { ascending: false })
-      .order("date", { ascending: false });
+    const { data, error } = await selectLive((live) => {
+      const query = supabase.from("posts").select("*").eq("published", true);
+      return (live ? query.or(liveNow()) : query)
+        .order("created_at", { ascending: false })
+        .order("date", { ascending: false });
+    });
 
     if (error) {
       console.error("getAllPosts:", error.message);
@@ -112,12 +158,14 @@ export async function getAllPosts(): Promise<PostMeta[]> {
 export async function getPostBySlug(slug: string): Promise<Post | null> {
   try {
     const supabase = createPublicClient();
-    const { data, error } = await supabase
-      .from("posts")
-      .select("*")
-      .eq("slug", slug)
-      .eq("published", true)
-      .maybeSingle();
+    const { data, error } = await selectLive((live) => {
+      const query = supabase
+        .from("posts")
+        .select("*")
+        .eq("slug", slug)
+        .eq("published", true);
+      return (live ? query.or(liveNow()) : query).maybeSingle();
+    });
 
     if (error || !data) return null;
     return mapPost(data as PostRow);
@@ -131,10 +179,10 @@ export async function getPostBySlug(slug: string): Promise<Post | null> {
 export async function getPostSlugs(): Promise<string[]> {
   try {
     const supabase = createPublicClient();
-    const { data, error } = await supabase
-      .from("posts")
-      .select("slug")
-      .eq("published", true);
+    const { data, error } = await selectLive<{ slug: string }[]>((live) => {
+      const query = supabase.from("posts").select("slug").eq("published", true);
+      return live ? query.or(liveNow()) : query;
+    });
 
     if (error || !data) return [];
     return data.map((r) => r.slug as string);

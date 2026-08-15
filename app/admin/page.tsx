@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getAdminPosts } from "./actions";
 import { paginationRange } from "@/lib/pagination";
+import { isScheduled } from "@/lib/schedule";
+import LocalDateTime from "@/components/admin/LocalDateTime";
 import PostRowActions from "@/components/admin/PostRowActions";
 
 export const metadata: Metadata = {
@@ -28,9 +30,12 @@ export default async function AdminDashboard({
   searchParams: { page?: string };
 }) {
   const page = Math.max(1, parseInt(searchParams.page ?? "1", 10) || 1);
-  const { posts, total, publishedTotal } = await getAdminPosts(page, PER_PAGE);
+  const { posts, total, publishedTotal, scheduledTotal } = await getAdminPosts(
+    page,
+    PER_PAGE
+  );
   const pageCount = Math.max(1, Math.ceil(total / PER_PAGE));
-  const drafts = total - publishedTotal;
+  const drafts = total - publishedTotal - scheduledTotal;
 
   return (
     <div className="mx-auto max-w-container px-5 py-10 sm:px-8 lg:px-12">
@@ -40,8 +45,9 @@ export default async function AdminDashboard({
             Posts
           </h1>
           <p className="mt-1 font-body text-[15px] text-muted">
-            {total} total · {publishedTotal} published · {drafts} draft
-            {drafts === 1 ? "" : "s"}
+            {total} total · {publishedTotal} published
+            {scheduledTotal > 0 && <> · {scheduledTotal} scheduled</>} ·{" "}
+            {drafts} draft{drafts === 1 ? "" : "s"}
           </p>
         </div>
         <Link
@@ -79,7 +85,9 @@ export default async function AdminDashboard({
                 </tr>
               </thead>
               <tbody>
-                {posts.map((post) => (
+                {posts.map((post) => {
+                  const scheduled = isScheduled(post);
+                  return (
                   <tr
                     key={post.id}
                     className="border-b border-border last:border-0"
@@ -108,16 +116,34 @@ export default async function AdminDashboard({
                     <td className="px-5 py-4">
                       <span
                         className={`inline-flex items-center gap-1.5 font-heading text-[12.5px] font-semibold ${
-                          post.published ? "text-accent" : "text-muted"
+                          scheduled
+                            ? "text-amber-600 dark:text-amber-400"
+                            : post.published
+                              ? "text-accent"
+                              : "text-muted"
                         }`}
                       >
                         <span
                           className={`h-2 w-2 rounded-full ${
-                            post.published ? "bg-accent" : "bg-muted"
+                            scheduled
+                              ? "bg-amber-500"
+                              : post.published
+                                ? "bg-accent"
+                                : "bg-muted"
                           }`}
                         />
-                        {post.published ? "Published" : "Draft"}
+                        {scheduled
+                          ? "Scheduled"
+                          : post.published
+                            ? "Published"
+                            : "Draft"}
                       </span>
+                      {scheduled && post.publish_at && (
+                        <LocalDateTime
+                          iso={post.publish_at}
+                          className="mt-0.5 block font-body text-[12px] text-muted"
+                        />
+                      )}
                     </td>
                     <td className="px-5 py-4">
                       <div className="flex justify-end">
@@ -127,11 +153,13 @@ export default async function AdminDashboard({
                           title={post.title}
                           published={post.published}
                           featured={post.featured}
+                          scheduled={scheduled}
                         />
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
