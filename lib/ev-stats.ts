@@ -1,4 +1,4 @@
-import { createPublicClient } from "@/utils/supabase/public";
+import { sql } from "@/lib/db";
 import type { EvStation } from "./ev";
 import { hasCoords } from "./ev";
 
@@ -30,12 +30,12 @@ const EMPTY: EvStats = {
 };
 
 export async function getEvStats(): Promise<EvStats> {
-  const supabase = createPublicClient();
-
-  const { data, error } = await supabase.from("ev_stations").select("*");
-  if (error || !data) return EMPTY;
-
-  const rows = data as EvStation[];
+  let rows: EvStation[];
+  try {
+    rows = (await sql`select * from ev_stations`) as EvStation[];
+  } catch {
+    return EMPTY;
+  }
   const tally = (key: (r: EvStation) => string | null) => {
     const m = new Map<string, number>();
     for (const r of rows) {

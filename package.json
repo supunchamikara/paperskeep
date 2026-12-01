@@ -12,7 +12,8 @@
     "lint": "next lint",
     "conva-studio": "node scripts/build-free-conva-studio.mjs",
     "conva-studio:verify": "node scripts/verify-free-conva-studio.mjs",
-    "db:seed": "node --env-file=.env.local scripts/seed.mjs",
+    "db:migrate": "node --env-file=.env.local scripts/db-migrate-from-supabase.mjs",
+    "db:hash-password": "node scripts/hash-password.mjs",
     "db:seed:ev": "node --env-file=.env.local scripts/seed-ev-stations.mjs"
   },
   "dependencies": {
@@ -20,8 +21,7 @@
     "@jsquash/png": "^3.1.1",
     "@jsquash/resize": "^2.1.1",
     "@jsquash/webp": "^1.5.0",
-    "@supabase/ssr": "^0.12.3",
-    "@supabase/supabase-js": "^2.110.8",
+    "@neondatabase/serverless": "^1.0.2",
     "@vercel/analytics": "^2.0.1",
     "fflate": "^0.8.3",
     "gray-matter": "^4.0.3",

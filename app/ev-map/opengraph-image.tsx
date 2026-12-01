@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 import { siteConfig } from "@/lib/site";
-import { createPublicClient } from "@/utils/supabase/public";
+import { sql } from "@/lib/db";
 
 export const alt = "EV Charging Stations in Sri Lanka — Interactive Map";
 export const size = { width: 1200, height: 630 };
@@ -10,13 +10,9 @@ export const contentType = "image/png";
 export default async function EvMapOgImage() {
   let count = 0;
   try {
-    const supabase = createPublicClient();
-    const { count: c } = await supabase
-      .from("ev_stations")
-      .select("station_id", { count: "exact", head: true })
-      .eq("status", "active")
-      .not("latitude", "is", null);
-    count = c ?? 0;
+    const [row] = await sql`select count(*)::int as c from ev_stations
+      where status = 'active' and latitude is not null`;
+    count = row?.c ?? 0;
   } catch {
     // A share image must never fail the build; fall back to no count.
   }

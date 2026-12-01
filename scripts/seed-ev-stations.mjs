@@ -12,20 +12,17 @@
  *   node --env-file=.env.local scripts/seed-ev-stations.mjs [path/to/other.csv]
  *   node scripts/seed-ev-stations.mjs --dry-run   # parse + report, no writes
  */
-import { createClient } from "@supabase/supabase-js";
+import { neon } from "@neondatabase/serverless";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
 
-const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-if (!dryRun && (!url || !serviceKey)) {
+if (!dryRun && !process.env.DATABASE_URL) {
   console.error(
-    "\n✗ Missing env vars. Ensure NEXT_PUBLIC_SUPABASE_URL and " +
-      "SUPABASE_SERVICE_ROLE_KEY are set in .env.local, then run:\n" +
+    "\n✗ DATABASE_URL is not set. Pull it with `vercel env pull .env.local`, then run:\n" +
       "    node --env-file=.env.local scripts/seed-ev-stations.mjs\n"
   );
   process.exit(1);
@@ -35,11 +32,7 @@ const csvPath = path.resolve(
   args.find((a) => !a.startsWith("--")) ?? "sri_lanka_ev_charging_stations.csv"
 );
 
-const supabase = dryRun
-  ? null
-  : createClient(url, serviceKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
+const sql = dryRun ? null : neon(process.env.DATABASE_URL);
 
 /**
  * Minimal RFC-4180 parser — the CSV quotes addresses containing commas and
@@ -139,44 +132,20 @@ async function main() {
     process.exit(1);
   }
 
-  // A database created before geo_precision existed can still take the rest of
-  // the import — drop the column and carry on rather than failing the run.
-  let skipPrecision = false;
-
-  async function upsert(chunk) {
-    const payload = skipPrecision
-      ? chunk.map(({ geo_precision, ...rest }) => rest)
-      : chunk;
-    return supabase.from("ev_stations").upsert(payload, { onConflict: "station_id" });
-  }
-
   // Chunked so a future multi-thousand-row phase doesn't blow the payload cap.
   const CHUNK = 500;
   for (let i = 0; i < rows.length && !dryRun; i += CHUNK) {
     const chunk = rows.slice(i, i + CHUNK);
-    let { error } = await upsert(chunk);
-
-    if (error && /geo_precision/.test(error.message)) {
-      console.warn(
-        "\n⚠ The ev_stations table has no `geo_precision` column — importing " +
-          "without it.\n  Run this, then re-run the seed to record which pins " +
-          "are only approximate:\n" +
-          "    alter table public.ev_stations\n" +
-          "      add column if not exists geo_precision text default 'exact';\n"
-      );
-      skipPrecision = true;
-      ({ error } = await upsert(chunk));
-    }
-
-    if (error) {
-      console.error(`✗ Upsert failed at row ${i + 1}: ${error.message}`);
-      process.exit(1);
-    }
+    const cols = Object.keys(chunk[0]).filter((c) => /^[a-z_]+$/.test(c));
+    const list = cols.join(", ");
+    const updates = cols.filter((c) => c !== "station_id").map((c) => `${c} = excluded.${c}`).join(", ");
+    await sql.query(
+      `insert into ev_stations (${list})
+       select ${list} from jsonb_populate_recordset(null::ev_stations, $1::jsonb)
+       on conflict (station_id) do update set ${updates}`,
+      [JSON.stringify(chunk)]
+    );
     console.log(`  ↑ upserted ${Math.min(i + CHUNK, rows.length)}/${rows.length}`);
-  }
-
-  if (skipPrecision) {
-    console.warn("⚠ geo_precision was NOT written — see the note above.");
   }
 
   const missingCoords = rows.filter(

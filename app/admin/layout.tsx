@@ -1,6 +1,5 @@
 import Link from "next/link";
-import { cookies } from "next/headers";
-import { createClient } from "@/utils/supabase/server";
+import { isAdmin } from "@/lib/admin-session";
 import { signOut } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -10,13 +9,8 @@ export default async function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const supabase = createClient(await cookies());
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  // Login page (no user): render bare so it doesn't show the admin toolbar.
-  if (!user) return <>{children}</>;
+  // Login page (not signed in): render bare so it doesn't show the admin toolbar.
+  if (!(await isAdmin())) return <>{children}</>;
 
   return (
     <div className="min-h-screen bg-bg">
@@ -55,7 +49,7 @@ export default async function AdminLayout({
           </nav>
           <div className="ml-auto flex items-center gap-4">
             <span className="hidden font-heading text-[13px] text-muted sm:inline">
-              {user.email}
+              {process.env.ADMIN_EMAIL}
             </span>
             <form action={signOut}>
               <button

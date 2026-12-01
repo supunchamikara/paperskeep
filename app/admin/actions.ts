@@ -3,7 +3,14 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/utils/supabase/server";
+import { sql } from "@/lib/db";
+import { requireAdmin } from "@/lib/admin-session";
+import {
+  SESSION_COOKIE,
+  SESSION_MAX_AGE,
+  checkCredentials,
+  createSessionToken,
+} from "@/lib/auth";
 import type { PostRow } from "@/lib/posts";
 import { siteConfig } from "@/lib/site";
 import { slugifyTerm } from "@/lib/slug";
@@ -24,8 +31,6 @@ export interface ActionResult {
  */
 function saveError(error: { code?: string; message: string }): string {
   if (error.code === "23505") return "A post with that slug already exists.";
-  if (error.code === "42703" && error.message.includes("publish_at"))
-    return "Scheduling needs a database update: run supabase/schema.sql in the Supabase SQL editor, then save again.";
   return error.message;
 }
 
@@ -126,9 +131,6 @@ interface PostSurfaces {
   tags?: string[] | null;
 }
 
-/** The columns revalidatePublic needs — select these on mutations. */
-const SURFACE_COLUMNS = "slug, category, tags";
-
 /**
  * Revalidate every public surface that lists or shows posts, so a publish is
  * live everywhere — page, feeds, sitemap, LLM map, search — without waiting on
@@ -164,10 +166,14 @@ export async function createPost(
   const parsed = parseForm(formData);
   if ("error" in parsed) return { error: parsed.error };
 
-  const supabase = createClient(await cookies());
-  const { error } = await supabase.from("posts").insert(parsed.values);
-
-  if (error) return { error: saveError(error) };
+  await requireAdmin();
+  const v = parsed.values;
+  try {
+    await sql`insert into posts (title, slug, excerpt, category, content, cover_image, author, date, tags, featured, published, publish_at)
+      values (${v.title}, ${v.slug}, ${v.excerpt}, ${v.category}, ${v.content}, ${v.cover_image}, ${v.author}, ${v.date}, ${v.tags}, ${v.featured}, ${v.published}, ${v.publish_at})`;
+  } catch (e) {
+    return { error: saveError(e as { code?: string; message: string }) };
+  }
 
   revalidatePublic(parsed.values);
   redirect("/admin");
@@ -181,36 +187,30 @@ export async function updatePost(
   const parsed = parseForm(formData);
   if ("error" in parsed) return { error: parsed.error };
 
-  const supabase = createClient(await cookies());
+  await requireAdmin();
   // Read the pre-edit values first: if the slug, category or tags changed,
   // the pages they used to live on need purging too.
-  const { data: before } = await supabase
-    .from("posts")
-    .select(SURFACE_COLUMNS)
-    .eq("id", id)
-    .maybeSingle();
+  const [before] = await sql`select slug, category, tags from posts where id = ${id}`;
 
-  const { error } = await supabase
-    .from("posts")
-    .update(parsed.values)
-    .eq("id", id);
+  const v = parsed.values;
+  try {
+    await sql`update posts set title = ${v.title}, slug = ${v.slug}, excerpt = ${v.excerpt},
+      category = ${v.category}, content = ${v.content}, cover_image = ${v.cover_image},
+      author = ${v.author}, date = ${v.date}, tags = ${v.tags}, featured = ${v.featured},
+      published = ${v.published}, publish_at = ${v.publish_at}
+      where id = ${id}`;
+  } catch (e) {
+    return { error: saveError(e as { code?: string; message: string }) };
+  }
 
-  if (error) return { error: saveError(error) };
-
-  revalidatePublic(parsed.values, before as PostSurfaces | null);
+  revalidatePublic(parsed.values, before as PostSurfaces | undefined);
   redirect("/admin");
 }
 
 export async function deletePost(id: string) {
-  const supabase = createClient(await cookies());
-  const { data } = await supabase
-    .from("posts")
-    .select(SURFACE_COLUMNS)
-    .eq("id", id)
-    .maybeSingle();
-
-  await supabase.from("posts").delete().eq("id", id);
-  revalidatePublic(data as PostSurfaces | null);
+  await requireAdmin();
+  const [data] = await sql`delete from posts where id = ${id} returning slug, category, tags`;
+  revalidatePublic(data as PostSurfaces | undefined);
 }
 
 /**
@@ -219,31 +219,45 @@ export async function deletePost(id: string) {
  * kept its timer would quietly republish itself later.
  */
 export async function togglePublish(id: string, published: boolean) {
-  const supabase = createClient(await cookies());
-  const { data } = await supabase
-    .from("posts")
-    .update({ published, publish_at: null })
-    .eq("id", id)
-    .select(SURFACE_COLUMNS)
-    .maybeSingle();
-  revalidatePublic(data as PostSurfaces | null);
+  await requireAdmin();
+  const [data] = await sql`update posts set published = ${published}, publish_at = null
+    where id = ${id} returning slug, category, tags`;
+  revalidatePublic(data as PostSurfaces | undefined);
 }
 
 /** Quick feature/unfeature toggle from the dashboard. */
 export async function toggleFeatured(id: string, featured: boolean) {
-  const supabase = createClient(await cookies());
-  const { data } = await supabase
-    .from("posts")
-    .update({ featured })
-    .eq("id", id)
-    .select(SURFACE_COLUMNS)
-    .maybeSingle();
-  revalidatePublic(data as PostSurfaces | null);
+  await requireAdmin();
+  const [data] = await sql`update posts set featured = ${featured}
+    where id = ${id} returning slug, category, tags`;
+  revalidatePublic(data as PostSurfaces | undefined);
+}
+
+export async function signIn(
+  _prev: ActionResult,
+  formData: FormData
+): Promise<ActionResult> {
+  const email = String(formData.get("email") ?? "");
+  const password = String(formData.get("password") ?? "");
+  if (!(await checkCredentials(email, password))) {
+    // ponytail: fixed delay instead of a rate limiter; add one if brute force shows up in logs.
+    await new Promise((r) => setTimeout(r, 1000));
+    return { error: "Invalid email or password." };
+  }
+  (await cookies()).set(SESSION_COOKIE, await createSessionToken(), {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: SESSION_MAX_AGE,
+  });
+  const dest = String(formData.get("redirectedFrom") ?? "");
+  // Only same-site admin paths, so the param can't bounce the user elsewhere.
+  redirect(dest.startsWith("/admin") ? dest : "/admin");
 }
 
 export async function signOut() {
-  const supabase = createClient(await cookies());
-  await supabase.auth.signOut();
+  (await cookies()).delete(SESSION_COOKIE);
   redirect("/admin/login");
 }
 
@@ -263,54 +277,34 @@ export async function getAdminPosts(
   page = 1,
   perPage = 15
 ): Promise<AdminPostsPage> {
-  const supabase = createClient(await cookies());
-  const from = Math.max(0, (page - 1) * perPage);
-  const to = from + perPage - 1;
-  const [pageRes, publishedRes, scheduledRes] = await Promise.all([
-    supabase
-      .from("posts")
-      .select("*", { count: "exact" })
+  await requireAdmin();
+  const offset = Math.max(0, (page - 1) * perPage);
+  try {
+    const [posts, [counts]] = await Promise.all([
       // Match the public ordering (lib/posts.ts): newest-added first.
-      .order("created_at", { ascending: false })
-      .order("date", { ascending: false })
-      .range(from, to),
-    // Everything flagged published — scheduled posts included, since they
-    // carry the flag too. Split apart below.
-    supabase
-      .from("posts")
-      .select("id", { count: "exact", head: true })
-      .eq("published", true),
-    supabase
-      .from("posts")
-      .select("id", { count: "exact", head: true })
-      .eq("published", true)
-      .gt("publish_at", new Date().toISOString()),
-  ]);
-
-  if (pageRes.error)
+      sql`select * from posts order by created_at desc, date desc limit ${perPage} offset ${offset}`,
+      sql`select count(*)::int as total,
+            count(*) filter (where published)::int as published,
+            count(*) filter (where published and publish_at > now())::int as scheduled
+          from posts`,
+    ]);
+    // "Published" here means live now, so a scheduled post counts once, under scheduled.
+    return {
+      posts: posts as PostRow[],
+      total: counts.total,
+      publishedTotal: Math.max(0, counts.published - counts.scheduled),
+      scheduledTotal: counts.scheduled,
+    };
+  } catch (e) {
+    console.error("getAdminPosts:", (e as Error).message);
     return { posts: [], total: 0, publishedTotal: 0, scheduledTotal: 0 };
-
-  // Deriving "live now" by subtraction keeps the header honest even before
-  // supabase/schema.sql has been re-run: the scheduled query is the only one
-  // naming publish_at, so it simply counts 0 and the split collapses to the
-  // pre-scheduling numbers.
-  const scheduledTotal = scheduledRes.count ?? 0;
-  return {
-    posts: (pageRes.data as PostRow[]) ?? [],
-    total: pageRes.count ?? 0,
-    publishedTotal: Math.max(0, (publishedRes.count ?? 0) - scheduledTotal),
-    scheduledTotal,
-  };
+  }
 }
 
 export async function getAdminPost(id: string): Promise<PostRow | null> {
-  const supabase = createClient(await cookies());
-  const { data } = await supabase
-    .from("posts")
-    .select("*")
-    .eq("id", id)
-    .maybeSingle();
-  return (data as PostRow) ?? null;
+  await requireAdmin();
+  const [row] = await sql`select * from posts where id = ${id}`;
+  return (row as PostRow) ?? null;
 }
 
 // ---- Analytics / statistics ------------------------------------------
@@ -335,32 +329,24 @@ export interface Stats {
  * One row per page — ordered most-viewed first.
  */
 export async function getStats(): Promise<Stats> {
-  const supabase = createClient(await cookies());
-
-  const { data, error } = await supabase
-    .from("page_stats")
-    .select("path, views, post_id, posts(title, slug)")
-    .order("views", { ascending: false });
-
-  if (error || !data) {
+  await requireAdmin();
+  let rows: Record<string, any>[];
+  try {
+    rows = await sql`select s.path, s.views, s.post_id, p.title, p.slug
+      from page_stats s left join posts p on p.id = s.post_id
+      order by s.views desc`;
+  } catch (e) {
+    console.error("getStats:", (e as Error).message);
     return { totalViews: 0, articleViews: 0, pagesTracked: 0, pages: [] };
   }
 
-  const pages: PageStat[] = data.map((row) => {
-    // The embedded post is a to-one relation; normalize array/object shapes.
-    const rel = (row as { posts?: unknown }).posts;
-    const post = (Array.isArray(rel) ? rel[0] : rel) as
-      | { title?: string; slug?: string }
-      | null
-      | undefined;
-    return {
-      path: row.path as string,
-      views: Number(row.views) || 0,
-      isPost: Boolean((row as { post_id?: string }).post_id),
-      title: post?.title ?? null,
-      slug: post?.slug ?? null,
-    };
-  });
+  const pages: PageStat[] = rows.map((row) => ({
+    path: row.path,
+    views: Number(row.views) || 0,
+    isPost: Boolean(row.post_id),
+    title: row.title ?? null,
+    slug: row.slug ?? null,
+  }));
 
   return {
     totalViews: pages.reduce((sum, p) => sum + p.views, 0),
@@ -388,33 +374,25 @@ export interface ContactMessage {
 }
 
 export async function getSubscribers(): Promise<Subscriber[]> {
-  const supabase = createClient(await cookies());
-  const { data, error } = await supabase
-    .from("subscribers")
-    .select("id, email, name, created_at")
-    .order("created_at", { ascending: false });
-  if (error || !data) return [];
-  return data as Subscriber[];
+  await requireAdmin();
+  return (await sql`select id, email, name, created_at from subscribers
+    order by created_at desc`) as Subscriber[];
 }
 
 export async function getMessages(): Promise<ContactMessage[]> {
-  const supabase = createClient(await cookies());
-  const { data, error } = await supabase
-    .from("contact_messages")
-    .select("id, name, email, message, created_at")
-    .order("created_at", { ascending: false });
-  if (error || !data) return [];
-  return data as ContactMessage[];
+  await requireAdmin();
+  return (await sql`select id, name, email, message, created_at from contact_messages
+    order by created_at desc`) as ContactMessage[];
 }
 
 export async function deleteSubscriber(id: string) {
-  const supabase = createClient(await cookies());
-  await supabase.from("subscribers").delete().eq("id", id);
+  await requireAdmin();
+  await sql`delete from subscribers where id = ${id}`;
   revalidatePath("/admin/subscribers");
 }
 
 export async function deleteMessage(id: string) {
-  const supabase = createClient(await cookies());
-  await supabase.from("contact_messages").delete().eq("id", id);
+  await requireAdmin();
+  await sql`delete from contact_messages where id = ${id}`;
   revalidatePath("/admin/subscribers");
 }

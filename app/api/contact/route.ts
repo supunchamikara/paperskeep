@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import { createClient } from "@/utils/supabase/server";
+import { sql } from "@/lib/db";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -35,15 +34,13 @@ export async function POST(request: Request) {
     );
   }
 
-  const supabase = createClient(await cookies());
-  const { error } = await supabase.from("contact_messages").insert({
-    email: email.toLowerCase(),
-    name: typeof name === "string" && name.trim() ? name.trim() : null,
-    message: message.trim().slice(0, 5000),
-  });
-
-  if (error) {
-    console.error("contact insert:", error.message);
+  try {
+    await sql`insert into contact_messages (email, name, message) values (
+      ${email.toLowerCase()},
+      ${typeof name === "string" && name.trim() ? name.trim().slice(0, 200) : null},
+      ${message.trim().slice(0, 5000)})`;
+  } catch (e) {
+    console.error("contact insert:", (e as Error).message);
     return NextResponse.json(
       { error: "Could not send your message. Please try again." },
       { status: 500 }

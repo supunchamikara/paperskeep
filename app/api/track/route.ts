@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { createPublicClient } from "@/utils/supabase/public";
+import { sql } from "@/lib/db";
 
 /**
  * Records a single page view by incrementing that page's counter
- * (public.increment_page_view). Called by the client <Analytics /> beacon on
+ * (one upsert on page_stats). Called by the client <Analytics /> beacon on
  * every public navigation. One row per page — no per-view bulk records.
  */
 export async function POST(request: Request) {
@@ -21,12 +21,13 @@ export async function POST(request: Request) {
   const slug = typeof b.slug === "string" ? b.slug.slice(0, 200) : null;
 
   try {
-    const supabase = createPublicClient();
-    const { error } = await supabase.rpc("increment_page_view", {
-      p_path: path,
-      p_slug: slug,
-    });
-    if (error) throw new Error(error.message);
+    // The visitor only chooses which counter goes up by one, never its value.
+    await sql`insert into page_stats (path, post_id, views, updated_at)
+      values (${path}, (select id from posts where slug = ${slug}), 1, now())
+      on conflict (path) do update
+        set views = page_stats.views + 1,
+            post_id = coalesce(excluded.post_id, page_stats.post_id),
+            updated_at = now()`;
   } catch (e) {
     // Non-fatal: analytics must never break navigation or the build.
     console.error("track:", (e as Error).message);

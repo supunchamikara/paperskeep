@@ -206,7 +206,7 @@ export default async function StatsPage() {
               on the map. Run the{" "}
               <code className="font-heading text-[12.5px]">alter table</code> in{" "}
               <code className="font-heading text-[12.5px]">
-                supabase/ev_stations.sql
+                db/schema.sql
               </code>
               , then re-seed.
             </p>

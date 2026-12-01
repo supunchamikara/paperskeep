@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import { createClient } from "@/utils/supabase/server";
+import { sql } from "@/lib/db";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -29,24 +28,21 @@ export async function POST(request: Request) {
     );
   }
 
-  const cookieStore = await cookies();
-  const supabase = createClient(cookieStore);
-
-  const { error } = await supabase.from("subscribers").insert({
-    email: email.toLowerCase(),
-    name: typeof name === "string" ? name : null,
-  });
-
-  // 23505 = unique_violation → already subscribed; treat as success.
-  if (error && error.code !== "23505") {
-    console.error("Supabase insert error:", error);
+  let inserted: Record<string, unknown>[];
+  try {
+    // Duplicate email → no row returned → already subscribed; treat as success.
+    inserted = await sql`insert into subscribers (email, name)
+      values (${email.toLowerCase()}, ${typeof name === "string" ? name.slice(0, 200) : null})
+      on conflict (email) do nothing returning id`;
+  } catch (e) {
+    console.error("subscribe insert:", (e as Error).message);
     return NextResponse.json(
       { error: "Could not save your subscription. Please try again." },
       { status: 500 }
     );
   }
 
-  const alreadySubscribed = error?.code === "23505";
+  const alreadySubscribed = inserted.length === 0;
 
   return NextResponse.json(
     {

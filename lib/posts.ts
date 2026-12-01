@@ -1,13 +1,13 @@
 import readingTime from "reading-time";
-import { createPublicClient } from "@/utils/supabase/public";
+import { sql } from "@/lib/db";
 import { slugifyTerm } from "@/lib/slug";
 import { siteConfig } from "@/lib/site";
 
 /**
- * Posts are stored in Supabase (table `public.posts`) and managed from the
+ * Posts are stored in Postgres (table `posts`) and managed from the
  * /admin panel. This module provides PUBLIC reads (published posts only) for
  * the marketing site, sitemap, and RSS feed. Admin reads/writes live in
- * `app/admin/actions.ts` (they use the authenticated server client).
+ * `app/admin/actions.ts` (guarded by requireAdmin).
  */
 
 export interface PostRow {
@@ -83,70 +83,24 @@ export function mapPost(row: PostRow): Post {
 const stripContent = ({ content, ...meta }: Post): PostMeta => meta;
 
 /**
- * PostgREST filter for "live by now": `publish_at` unset, or already past.
- *
- * The anon RLS policy enforces exactly this in the database, so it is the
- * authority — but a policy lives in a SQL file someone has to remember to
- * re-run, and the cost of it being stale is a scheduled post going public
- * early. Repeating the rule here costs one `or()` per query and means the
- * site's own pages hold the line either way.
+ * "Live by now": published, and either not scheduled or scheduled in the past.
+ * The database no longer enforces this (there is no row security), so every
+ * public read below must include it.
  */
-const liveNow = () =>
-  `publish_at.is.null,publish_at.lte.${new Date().toISOString()}`;
-
-/** Postgres `undefined_column` — the schema migration hasn't been run. */
-const UNDEFINED_COLUMN = "42703";
-
-interface QueryResult<T> {
-  data: T | null;
-  error: { code?: string; message: string } | null;
-}
-
-/**
- * Run a query with the scheduling filter applied, and again without it if the
- * database has no `publish_at` column yet.
- *
- * Deploy order shouldn't be able to take the site down. Without this, shipping
- * the code before running supabase/schema.sql makes every public read fail —
- * which the callers below turn into an empty site, feeds and sitemap included.
- * The fallback costs one wasted round-trip in that window and behaves exactly
- * as the site did before scheduling existed.
- */
-async function selectLive<T>(
-  build: (live: boolean) => PromiseLike<QueryResult<T>>
-): Promise<QueryResult<T>> {
-  const result = await build(true);
-  if (result.error?.code === UNDEFINED_COLUMN) {
-    console.warn(
-      "posts.publish_at is missing — run supabase/schema.sql to enable scheduled publishing."
-    );
-    return build(false);
-  }
-  return result;
-}
 
 /**
  * All published posts, most recently added first. `created_at` leads the sort
  * (not `date`) so a freshly added post always lands on top, even when it's
  * backdated — `date` is a date-only column and would otherwise bury it.
  * Posts scheduled for later are excluded until their time comes.
- * Returns [] if Supabase isn't ready.
+ * Returns [] if the database isn't reachable.
  */
 export async function getAllPosts(): Promise<PostMeta[]> {
   try {
-    const supabase = createPublicClient();
-    const { data, error } = await selectLive((live) => {
-      const query = supabase.from("posts").select("*").eq("published", true);
-      return (live ? query.or(liveNow()) : query)
-        .order("created_at", { ascending: false })
-        .order("date", { ascending: false });
-    });
-
-    if (error) {
-      console.error("getAllPosts:", error.message);
-      return [];
-    }
-    return (data as PostRow[]).map(mapPost).map(stripContent);
+    const rows = await sql`select * from posts
+      where published and (publish_at is null or publish_at <= now())
+      order by created_at desc, date desc`;
+    return (rows as PostRow[]).map(mapPost).map(stripContent);
   } catch (e) {
     // Missing env vars or an unreachable DB must never crash the build/render.
     console.error("getAllPosts:", (e as Error).message);
@@ -157,18 +111,9 @@ export async function getAllPosts(): Promise<PostMeta[]> {
 /** A single published post by slug, or null. */
 export async function getPostBySlug(slug: string): Promise<Post | null> {
   try {
-    const supabase = createPublicClient();
-    const { data, error } = await selectLive((live) => {
-      const query = supabase
-        .from("posts")
-        .select("*")
-        .eq("slug", slug)
-        .eq("published", true);
-      return (live ? query.or(liveNow()) : query).maybeSingle();
-    });
-
-    if (error || !data) return null;
-    return mapPost(data as PostRow);
+    const [row] = await sql`select * from posts
+      where slug = ${slug} and published and (publish_at is null or publish_at <= now())`;
+    return row ? mapPost(row as PostRow) : null;
   } catch (e) {
     console.error("getPostBySlug:", (e as Error).message);
     return null;
@@ -178,14 +123,9 @@ export async function getPostBySlug(slug: string): Promise<Post | null> {
 /** Slugs of published posts, for generateStaticParams. */
 export async function getPostSlugs(): Promise<string[]> {
   try {
-    const supabase = createPublicClient();
-    const { data, error } = await selectLive<{ slug: string }[]>((live) => {
-      const query = supabase.from("posts").select("slug").eq("published", true);
-      return live ? query.or(liveNow()) : query;
-    });
-
-    if (error || !data) return [];
-    return data.map((r) => r.slug as string);
+    const rows = await sql`select slug from posts
+      where published and (publish_at is null or publish_at <= now())`;
+    return rows.map((r) => r.slug as string);
   } catch (e) {
     console.error("getPostSlugs:", (e as Error).message);
     return [];

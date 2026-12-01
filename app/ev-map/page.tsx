@@ -5,7 +5,7 @@ import JsonLd from "@/components/JsonLd";
 import type { EvStation } from "@/lib/ev";
 import { hasCoords } from "@/lib/ev";
 import { siteConfig } from "@/lib/site";
-import { createPublicClient } from "@/utils/supabase/public";
+import { sql } from "@/lib/db";
 
 const TITLE = "EV Charging Stations in Sri Lanka — Interactive Map";
 const DESCRIPTION =
@@ -47,7 +47,6 @@ export const metadata: Metadata = {
 export const revalidate = 3600;
 
 async function getStations(): Promise<EvStation[]> {
-  const supabase = createPublicClient();
 
   // TODO(scale): switch to a viewport-bounds query when the table grows — fetch
   // on the map's `moveend` with `.gte("latitude", south).lte("latitude", north)`
@@ -56,17 +55,13 @@ async function getStations(): Promise<EvStation[]> {
   //
   // Rows without coordinates are kept: they can't be drawn, but they belong in
   // the directory below so the page still lists every known station.
-  const { data, error } = await supabase
-    .from("ev_stations")
-    .select("*")
-    .eq("status", "active")
-    .order("station_id");
-
-  if (error) {
-    console.error("Failed to load EV stations:", error.message);
+  try {
+    return (await sql`select * from ev_stations
+      where status = 'active' order by station_id`) as EvStation[];
+  } catch (e) {
+    console.error("Failed to load EV stations:", (e as Error).message);
     return [];
   }
-  return (data ?? []) as EvStation[];
 }
 
 /**
