@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Montserrat, Lora } from "next/font/google";
+import localFont from "next/font/local";
 import { siteConfig } from "@/lib/site";
 import ThemeProvider from "@/components/ThemeProvider";
 import Header from "@/components/Header";
@@ -46,19 +46,21 @@ const siteJsonLd = [
   },
 ];
 
-const montserrat = Montserrat({
-  subsets: ["latin"],
-  weight: ["500", "600", "700", "800"],
+const montserrat = localFont({
+  src: [
+    { path: "fonts/montserrat/montserrat-normal-0.woff2", weight: "500 800", style: "normal" },
+  ],
   variable: "--font-montserrat",
-  display: "swap",
+  display: "swap"
 });
 
-const lora = Lora({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-  style: ["normal", "italic"],
+const lora = localFont({
+  src: [
+    { path: "fonts/lora/lora-italic-0.woff2", weight: "400 600", style: "italic" },
+    { path: "fonts/lora/lora-normal-1.woff2", weight: "400 600", style: "normal" },
+  ],
   variable: "--font-lora",
-  display: "swap",
+  display: "swap"
 });
 
 export const metadata: Metadata = {
