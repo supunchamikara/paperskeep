@@ -1,20 +1,9 @@
+import GithubSlugger from "github-slugger";
+
 export interface TocItem {
   id: string;
   text: string;
   level: 2 | 3;
-}
-
-/**
- * Slugify matching rehype-slug / github-slugger for the headings we use, so
- * the TOC anchors line up with the ids MDXContent injects on <h2>/<h3>.
- */
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s-]/g, "")
-    .replace(/\s+/g, "-")
-    .replace(/-+/g, "-");
 }
 
 /**
@@ -23,6 +12,9 @@ function slugify(text: string): string {
  */
 export function extractToc(content: string): TocItem[] {
   const items: TocItem[] = [];
+  // Same slugger rehype-slug uses for the <h2>/<h3> ids, so anchors always match
+  // (Sinhala and other non-Latin headings, and repeated headings, included).
+  const slugger = new GithubSlugger();
   let inCode = false;
 
   for (const raw of content.split("\n")) {
@@ -38,7 +30,7 @@ export function extractToc(content: string): TocItem[] {
 
     const level = match[1].length as 2 | 3;
     const text = match[2].replace(/[*_`]/g, "").trim();
-    items.push({ level, text, id: slugify(text) });
+    items.push({ level, text, id: slugger.slug(text) });
   }
 
   return items;
