@@ -3,6 +3,9 @@ import { getAllPosts, getAllTags, getUsedCategories } from "@/lib/posts";
 import { siteConfig } from "@/lib/site";
 import { slugifyTerm } from "@/lib/slug";
 
+// Rebuild hourly so scheduled posts reach Google without a redeploy.
+export const revalidate = 3600;
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = siteConfig.url;
 
